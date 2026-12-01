@@ -117,6 +117,25 @@ enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Simulate progressive targeted hub attack vs. random failure percolation robustness
+    AttackRobustness {
+        #[arg(long, default_value = "human_mni152")]
+        preset: String,
+        #[arg(long, default_value_t = 0.0)]
+        min_weight: f64,
+        #[arg(long, default_value_t = 9)]
+        steps: usize,
+        #[arg(long, default_value_t = 8)]
+        trials: usize,
+        #[arg(long, default_value_t = 1337)]
+        seed: u64,
+        /// Output format: table, json, or csv
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Optional path to write JSON or CSV output
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Compute Synergy-Redundancy (PhiID), Metabolic Wiring Economy & Transcriptomic G1 correlation
     Synergy {
         #[arg(long, default_value = "human_mni152")]
@@ -406,6 +425,23 @@ Top Rich-Club Hubs:");
                 println!("{text}");
             }
         }
+        Commands::AttackRobustness {
+            preset,
+            min_weight,
+            steps,
+            trials,
+            seed,
+            format,
+            out,
+        } => {
+            let text = format_attack_robustness(&preset, min_weight, steps, trials, seed, &format)?;
+            if let Some(out_path) = out {
+                fs::write(&out_path, &text)?;
+                println!("Wrote attack robustness report ({format}) to {}", out_path.display());
+            } else {
+                println!("{text}");
+            }
+        }
         Commands::Synergy { preset } => {
             let atlas = load_preset_by_id(&preset)
                 .ok_or_else(|| format!("Unknown preset '{preset}'"))?;
@@ -620,6 +656,44 @@ fn format_topology_digest(
     }
 }
 
+fn format_attack_robustness(
+    preset: &str,
+    min_weight: f64,
+    steps: usize,
+    trials: usize,
+    seed: u64,
+    format: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let atlas = load_preset_by_id(preset).ok_or_else(|| format!("Unknown preset '{preset}'"))?;
+    let rep = atlas.compute_attack_robustness(min_weight, steps, trials, seed);
+    match format.to_ascii_lowercase().as_str() {
+        "json" => Ok(rep.to_json_pretty()?),
+        "csv" => Ok(rep.to_csv()),
+        "table" => {
+            let mut out = format!(
+                "Targeted Hub Attack vs. Random Failure Robustness ({}, intact_eff={:.4}, hub_vulnerability_index={:+.4}):\n",
+                rep.preset_id, rep.intact_efficiency, rep.hub_vulnerability_index
+            );
+            out.push_str(&format!(
+                "{:<35} {:>8} {:>10}\n",
+                "Strategy", "R_auc", "f_50%"
+            ));
+            for c in &rep.curves {
+                let f50 = c
+                    .collapse_50_pct_fraction
+                    .map(|f| format!("{:.1}%", f * 100.0))
+                    .unwrap_or_else(|| ">90%".to_string());
+                out.push_str(&format!(
+                    "{:<35} {:>8.4} {:>10}\n",
+                    c.strategy_label, c.robustness_auc, f50
+                ));
+            }
+            Ok(out)
+        }
+        other => Err(format!("Unsupported format '{other}'; expected table, json, or csv").into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,5 +711,21 @@ mod tests {
         let csv = format_topology_digest(0.0, 1337, "csv").expect("csv digest");
         assert_eq!(csv.lines().count(), 5);
         assert!(format_topology_digest(0.0, 1337, "xml").is_err());
+    }
+
+    #[test]
+    fn cli_format_attack_robustness_supports_table_json_and_csv() {
+        let tbl = format_attack_robustness("human_mni152", 0.0, 9, 4, 1337, "table")
+            .expect("table attack robustness");
+        assert!(tbl.contains("Targeted Hub"));
+        assert!(tbl.contains("R_auc"));
+
+        let json = format_attack_robustness("human_mni152", 0.0, 9, 4, 1337, "json")
+            .expect("json attack robustness");
+        assert!(json.contains("\"hub_vulnerability_index\""));
+
+        let csv = format_attack_robustness("human_mni152", 0.0, 9, 4, 1337, "csv")
+            .expect("csv attack robustness");
+        assert_eq!(csv.lines().count(), 41);
     }
 }

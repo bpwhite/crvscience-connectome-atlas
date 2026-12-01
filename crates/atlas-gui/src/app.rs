@@ -15,9 +15,10 @@
 
 use atlas_core::{
     all_presets, build_command_index, compute_comparative_topology_digest, search_command_index,
-    AtlasEnvelope, AtlasSummaryMetrics, CommandAction, CommandEntry, ComparativeTopologyDigest,
-    ConnectomeAtlas, ControlHarmonicsReport, CriticalityReport, DecColor, DomainDecodeEntry,
-    LesionDeltaReport, PathResult, SystemsNeuroReport, TopologyTdaReport,
+    AtlasEnvelope, AtlasSummaryMetrics, AttackRobustnessReport, CommandAction, CommandEntry,
+    ComparativeTopologyDigest, ConnectomeAtlas, ControlHarmonicsReport, CriticalityReport,
+    DecColor, DomainDecodeEntry, LesionDeltaReport, PathResult, SystemsNeuroReport,
+    TopologyTdaReport,
 };
 use atlas_io::{parse_nifti1_header, parse_swc_morphology, parse_trk_streamlines, AtlasVault};
 use atlas_io::{format_swc_document, generate_region_swc_arbor};
@@ -58,6 +59,7 @@ pub struct ConnectomeAtlasApp {
     control_harmonics: ControlHarmonicsReport,
     systems_neuro: SystemsNeuroReport,
     topology_digest: ComparativeTopologyDigest,
+    attack_robustness: Option<AttackRobustnessReport>,
     criticality_kappa: f64,
     criticality: CriticalityReport,
     topology_tda: TopologyTdaReport,
@@ -210,6 +212,7 @@ impl ConnectomeAtlasApp {
             control_harmonics,
             systems_neuro,
             topology_digest,
+            attack_robustness: None,
             criticality_kappa: 1.0,
             criticality,
             topology_tda,
@@ -288,6 +291,7 @@ impl ConnectomeAtlasApp {
             *slot = self.atlas.clone();
         }
         self.topology_digest = compute_comparative_topology_digest(&digest_atlases, self.min_weight, 1337);
+        self.attack_robustness = None;
         self.criticality = self
             .atlas
             .compute_criticality_report(self.min_weight, self.criticality_kappa);
@@ -573,6 +577,58 @@ impl ConnectomeAtlasApp {
         }
     }
 
+    fn ensure_attack_robustness(&mut self) -> &AttackRobustnessReport {
+        if self.attack_robustness.is_none() {
+            self.attack_robustness = Some(self.atlas.compute_attack_robustness(self.min_weight, 9, 6, 1337));
+        }
+        self.attack_robustness
+            .get_or_insert_with(|| self.atlas.compute_attack_robustness(self.min_weight, 9, 6, 1337))
+    }
+
+    fn export_attack_robustness_dialog(&mut self, is_csv: bool) {
+        let rep = self.ensure_attack_robustness().clone();
+        let (default_name, filter_lbl, ext, payload_res) = if is_csv {
+            (
+                format!("{}_attack_robustness.csv", self.atlas.id),
+                "CSV Table",
+                "csv",
+                Ok(rep.to_csv()),
+            )
+        } else {
+            (
+                format!("{}_attack_robustness.json", self.atlas.id),
+                "JSON Report",
+                "json",
+                rep.to_json_pretty()
+                    .map_err(|e| format!("JSON serialize error: {e}")),
+            )
+        };
+        let payload = match payload_res {
+            Ok(txt) => txt,
+            Err(e) => {
+                self.status_msg = e;
+                return;
+            }
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(filter_lbl, &[ext])
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, payload) {
+            Ok(()) => {
+                self.status_msg = format!(
+                    "Exported hub attack robustness ({}) to {}",
+                    ext.to_uppercase(),
+                    path.display()
+                );
+            }
+            Err(e) => self.status_msg = format!("Robustness export failed: {e}"),
+        }
+    }
+
     fn execute_command_action(&mut self, act: CommandAction, animate: bool) {
         match act {
             CommandAction::JumpToRegion(rid) => {
@@ -671,6 +727,22 @@ impl ConnectomeAtlasApp {
             }
             CommandAction::ExportTopologyDigestCsv => {
                 self.export_topology_digest_dialog(true);
+            }
+            CommandAction::InspectAttackRobustness => {
+                self.zen_mode = false;
+                self.show_right_panel = true;
+                self.right_tab = RightTab::RichClubHubs;
+                let vuln = self.ensure_attack_robustness().hub_vulnerability_index;
+                self.status_msg = format!(
+                    "Inspecting Hub Attack vs. Random Failure percolation (Vulnerability Index {:+.3}).",
+                    vuln
+                );
+            }
+            CommandAction::ExportAttackRobustnessJson => {
+                self.export_attack_robustness_dialog(false);
+            }
+            CommandAction::ExportAttackRobustnessCsv => {
+                self.export_attack_robustness_dialog(true);
             }
         }
     }
@@ -1948,6 +2020,72 @@ impl ConnectomeAtlasApp {
                         ui.label(format!("{:.3}", e.rich_club_coeff));
                         ui.label(format!("{:.3}", e.modularity_q));
                         ui.end_row();
+                    }
+                });
+            });
+        ui.add_space(4.0);
+        let rob_snapshot = self.ensure_attack_robustness().clone();
+        egui::CollapsingHeader::new("Hub Attack vs. Random Failure Robustness")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Hub Vulnerability Index (AUC_rand - AUC_hub): {:+.3}  |  Intact Eff: {:.3}",
+                        rob_snapshot.hub_vulnerability_index, rob_snapshot.intact_efficiency
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(248, 113, 113)),
+                );
+                let (plot_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 98.0), Sense::hover());
+                let painter = ui.painter_at(plot_rect);
+                painter.rect_filled(plot_rect, 4.0, Color32::from_rgb(10, 15, 26));
+                painter.rect_stroke(
+                    plot_rect,
+                    4.0,
+                    Stroke::new(1.0_f32, Color32::from_rgb(44, 58, 82)),
+                    egui::StrokeKind::Inside,
+                );
+                let pad_l = 10.0_f32;
+                let pad_r = 8.0_f32;
+                let pad_t = 8.0_f32;
+                let pad_b = 14.0_f32;
+                let w = (plot_rect.width() - pad_l - pad_r).max(10.0);
+                let h = (plot_rect.height() - pad_t - pad_b).max(10.0);
+                let palette = [
+                    ("targeted_degree", Color32::from_rgb(248, 113, 113)),
+                    ("targeted_betweenness", Color32::from_rgb(251, 146, 60)),
+                    ("targeted_rich_club", Color32::from_rgb(250, 204, 21)),
+                    ("random_failure", Color32::from_rgb(56, 189, 248)),
+                ];
+                for (code, col) in palette {
+                    if let Some(curve) = rob_snapshot.curves.iter().find(|c| c.strategy_code == code) {
+                        let pts: Vec<Pos2> = curve
+                            .points
+                            .iter()
+                            .map(|pt| {
+                                let x = plot_rect.left() + pad_l + (pt.removed_fraction as f32 / 0.90) * w;
+                                let y = plot_rect.top() + pad_t + (1.0 - (pt.efficiency_retention_pct as f32 / 100.0)) * h;
+                                Pos2::new(x, y)
+                            })
+                            .collect();
+                        if pts.len() >= 2 {
+                            painter.add(egui::Shape::line(pts, Stroke::new(1.8_f32, col)));
+                        }
+                    }
+                }
+                painter.text(
+                    Pos2::new(plot_rect.left() + pad_l, plot_rect.bottom() - 2.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    "0% -> 90% Removed (Red=Deg, Org=Betw, Yel=RC, Cyan=Random)",
+                    FontId::proportional(8.8),
+                    Color32::from_rgb(148, 163, 184),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Export Robustness JSON...").clicked() {
+                        self.export_attack_robustness_dialog(false);
+                    }
+                    if ui.small_button("Export Robustness CSV...").clicked() {
+                        self.export_attack_robustness_dialog(true);
                     }
                 });
             });
@@ -3492,5 +3630,16 @@ mod tests {
         app.recompute();
         let after_eff = app.topology_digest.entries[0].global_efficiency;
         assert!(after_eff < before_eff);
+    }
+
+    #[test]
+    fn command_palette_inspect_attack_robustness_populates_percolation_report() {
+        let mut app = ConnectomeAtlasApp::new_headless(0);
+        assert!(app.attack_robustness.is_none());
+        app.execute_command_action(CommandAction::InspectAttackRobustness, false);
+        assert_eq!(app.right_tab, RightTab::RichClubHubs);
+        let rob = app.attack_robustness.as_ref().expect("attack robustness computed");
+        assert_eq!(rob.curves.len(), 4);
+        assert!(rob.hub_vulnerability_index > 0.0);
     }
 }

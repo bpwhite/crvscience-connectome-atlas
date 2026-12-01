@@ -32,6 +32,9 @@ pub enum CommandAction {
     InspectTopologyDigest,
     ExportTopologyDigestJson,
     ExportTopologyDigestCsv,
+    InspectAttackRobustness,
+    ExportAttackRobustnessJson,
+    ExportAttackRobustnessCsv,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,6 +200,24 @@ pub fn build_command_index(atlas: &ConnectomeAtlas) -> Vec<CommandEntry> {
             "Write comparative small-world, rich-club, and modularity Q digest CSV",
             CommandAction::ExportTopologyDigestCsv,
         ),
+        (
+            "Robustness",
+            "Percolation: Targeted Hub Attack vs. Random Failure Curve",
+            "Compute R_auc efficiency collapse curves across degree, betweenness, rich-club & random removal",
+            CommandAction::InspectAttackRobustness,
+        ),
+        (
+            "Export",
+            "Export Hub Attack Robustness Curve (.json)",
+            "Write targeted hub attack vs. random failure percolation JSON",
+            CommandAction::ExportAttackRobustnessJson,
+        ),
+        (
+            "Export",
+            "Export Hub Attack Robustness Curve (.csv)",
+            "Write targeted hub attack vs. random failure percolation CSV",
+            CommandAction::ExportAttackRobustnessCsv,
+        ),
     ];
 
     for (cat, title, sub, act) in builtins {
@@ -283,5 +304,7 @@ mod tests {
         assert!(csv_hits.iter().any(|h| matches!(h.action, CommandAction::ExportTopologyDigestCsv)));
         let json_hits = search_command_index(&idx, "digest json", 5);
         assert!(json_hits.iter().any(|h| matches!(h.action, CommandAction::ExportTopologyDigestJson)));
+        let rob_hits = search_command_index(&idx, "percolation attack", 5);
+        assert!(rob_hits.iter().any(|h| matches!(h.action, CommandAction::InspectAttackRobustness)));
     }
 }

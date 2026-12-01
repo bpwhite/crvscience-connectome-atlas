@@ -28,7 +28,8 @@ pub use control_harmonics::{
     ControlHarmonicsReport, NodeControlHarmonicMetrics,
 };
 pub use metrics::{
-    compute_all_presets_topology_digest, compute_comparative_topology_digest, AtlasSummaryMetrics,
+    compute_all_presets_topology_digest, compute_comparative_topology_digest, AttackCurvePoint,
+    AttackRobustnessReport, AttackStrategy, AttackStrategyCurve, AtlasSummaryMetrics,
     ComparativeTopologyDigest, LesionDeltaReport, NodeTopologyMetrics, PathResult,
     TopologyDigestEntry,
 };

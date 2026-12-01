@@ -94,6 +94,103 @@ pub struct ComparativeTopologyDigest {
     pub entries: Vec<TopologyDigestEntry>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttackStrategy {
+    TargetedDegree,
+    TargetedBetweenness,
+    TargetedRichClub,
+    RandomFailure,
+}
+
+impl AttackStrategy {
+    pub const ALL: [Self; 4] = [
+        Self::TargetedDegree,
+        Self::TargetedBetweenness,
+        Self::TargetedRichClub,
+        Self::RandomFailure,
+    ];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::TargetedDegree => "targeted_degree",
+            Self::TargetedBetweenness => "targeted_betweenness",
+            Self::TargetedRichClub => "targeted_rich_club",
+            Self::RandomFailure => "random_failure",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TargetedDegree => "Targeted Hub (Strength/Deg)",
+            Self::TargetedBetweenness => "Targeted Bottleneck (Betweenness)",
+            Self::TargetedRichClub => "Targeted Rich-Club Core",
+            Self::RandomFailure => "Random Node Failure (MC Mean)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttackCurvePoint {
+    pub removed_fraction: f64,
+    pub removed_count: usize,
+    pub efficiency_retention_pct: f64,
+    pub lcc_fraction: f64,
+    pub connected_components: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttackStrategyCurve {
+    pub strategy_code: String,
+    pub strategy_label: String,
+    pub robustness_auc: f64,
+    pub collapse_50_pct_fraction: Option<f64>,
+    pub points: Vec<AttackCurvePoint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttackRobustnessReport {
+    pub preset_id: String,
+    pub organism: String,
+    pub intact_efficiency: f64,
+    pub intact_nodes: usize,
+    pub steps: usize,
+    pub random_trials: usize,
+    pub seed: u64,
+    pub hub_vulnerability_index: f64,
+    pub curves: Vec<AttackStrategyCurve>,
+}
+
+impl AttackRobustnessReport {
+    pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
+    }
+
+    pub fn to_csv(&self) -> String {
+        let mut out = String::from(
+            "preset_id,organism,strategy_code,strategy_label,removed_fraction,removed_count,efficiency_retention_pct,lcc_fraction,connected_components,robustness_auc,hub_vulnerability_index\n",
+        );
+        for c in &self.curves {
+            for pt in &c.points {
+                out.push_str(&format!(
+                    "{},{},{},{},{:.4},{},{:.3},{:.4},{},{:.4},{:+.4}\n",
+                    csv_escape_field(&self.preset_id),
+                    csv_escape_field(&self.organism),
+                    csv_escape_field(&c.strategy_code),
+                    csv_escape_field(&c.strategy_label),
+                    pt.removed_fraction,
+                    pt.removed_count,
+                    pt.efficiency_retention_pct,
+                    pt.lcc_fraction,
+                    pt.connected_components,
+                    c.robustness_auc,
+                    self.hub_vulnerability_index,
+                ));
+            }
+        }
+        out
+    }
+}
+
 fn csv_escape_field(s: &str) -> String {
     if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
         format!("\"{}\"", s.replace('"', "\"\""))
@@ -738,6 +835,257 @@ impl ConnectomeAtlas {
             community_count,
         }
     }
+
+    /// Simulates progressive node removal under Targeted Hub (Strength/Degree, Betweenness,
+    /// Rich-Club) vs. Random Failure attacks, returning global efficiency retention curves,
+    /// largest connected component (LCC) fractions, `R_auc`, and `50%` collapse thresholds.
+    pub fn compute_attack_robustness(
+        &self,
+        min_weight: f64,
+        steps: usize,
+        random_trials: usize,
+        seed: u64,
+    ) -> AttackRobustnessReport {
+        let n = self.regions.len();
+        let summary = self.compute_summary_metrics(min_weight);
+        let mut idx_of = HashMap::with_capacity(n);
+        let mut active_indices = Vec::new();
+        for (i, r) in self.regions.iter().enumerate() {
+            idx_of.insert(r.id.as_str(), i);
+            if !self.ablated_regions.contains(&r.id) {
+                active_indices.push(i);
+            }
+        }
+        let n_act = active_indices.len();
+        let mut dir_adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        let mut undir_adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for e in &self.edges {
+            if !self.is_edge_intact(e, min_weight) {
+                continue;
+            }
+            if let (Some(&u), Some(&v)) = (
+                idx_of.get(e.source.as_str()),
+                idx_of.get(e.target.as_str()),
+            ) {
+                if u != v {
+                    let w = e.weight.max(1e-6);
+                    dir_adj[u].push((v, w));
+                    if !e.directed {
+                        dir_adj[v].push((u, w));
+                    }
+                    if !undir_adj[u].contains(&v) {
+                        undir_adj[u].push(v);
+                    }
+                    if !undir_adj[v].contains(&u) {
+                        undir_adj[v].push(u);
+                    }
+                }
+            }
+        }
+
+        let eval_masked = |alive: &[bool]| -> (f64, usize, usize) {
+            let mut alive_nodes = Vec::new();
+            for &i in &active_indices {
+                if alive[i] {
+                    alive_nodes.push(i);
+                }
+            }
+            let m = alive_nodes.len();
+            if m <= 1 {
+                return (0.0, m, m);
+            }
+            // Global efficiency on active subgraph
+            let mut inv_sum = 0.0_f64;
+            let mut dist = vec![f64::INFINITY; n];
+            let mut settled = vec![false; n];
+            let mut heap = BinaryHeap::new();
+            for &src in &alive_nodes {
+                dist.fill(f64::INFINITY);
+                settled.fill(false);
+                heap.clear();
+                dist[src] = 0.0;
+                heap.push(State { cost: 0.0, node: src });
+                while let Some(State { cost, node }) = heap.pop() {
+                    if settled[node] || cost > dist[node] + 1e-12 {
+                        continue;
+                    }
+                    settled[node] = true;
+                    for &(nxt, w) in &dir_adj[node] {
+                        if !alive[nxt] {
+                            continue;
+                        }
+                        let nc = cost + 1.0 / w;
+                        if nc + 1e-12 < dist[nxt] {
+                            dist[nxt] = nc;
+                            heap.push(State { cost: nc, node: nxt });
+                        }
+                    }
+                }
+                for &dst in &alive_nodes {
+                    if dst != src && dist[dst].is_finite() && dist[dst] > 1e-12 {
+                        inv_sum += 1.0 / dist[dst];
+                    }
+                }
+            }
+            let eff = inv_sum / ((m * (m - 1)) as f64);
+
+            // Undirected connected components and LCC size
+            let mut seen = vec![false; n];
+            let mut comps = 0usize;
+            let mut max_comp = 0usize;
+            let mut queue = std::collections::VecDeque::new();
+            for &root in &alive_nodes {
+                if seen[root] {
+                    continue;
+                }
+                comps += 1;
+                seen[root] = true;
+                queue.clear();
+                queue.push_back(root);
+                let mut sz = 0usize;
+                while let Some(cur) = queue.pop_front() {
+                    sz += 1;
+                    for &nbr in &undir_adj[cur] {
+                        if alive[nbr] && !seen[nbr] {
+                            seen[nbr] = true;
+                            queue.push_back(nbr);
+                        }
+                    }
+                }
+                if sz > max_comp {
+                    max_comp = sz;
+                }
+            }
+            (eff, max_comp, comps)
+        };
+
+        let intact_eff = summary.global_efficiency.max(1e-9);
+        let step_count = steps.clamp(4, 24);
+        let trials = random_trials.clamp(1, 32);
+
+        let build_order = |strategy: AttackStrategy, trial_seed: u64| -> Vec<usize> {
+            let mut ranked: Vec<(f64, usize)> = active_indices
+                .iter()
+                .map(|&idx| {
+                    let nm = &summary.node_metrics[idx];
+                    let score = match strategy {
+                        AttackStrategy::TargetedDegree => {
+                            nm.strength_total + 1e-3 * (nm.degree_total as f64)
+                        }
+                        AttackStrategy::TargetedBetweenness => {
+                            nm.betweenness_centrality + 1e-4 * nm.strength_total
+                        }
+                        AttackStrategy::TargetedRichClub => {
+                            let rc = if nm.is_rich_club_hub { 1000.0 } else { 0.0 };
+                            rc + nm.strength_total + 0.1 * (nm.degree_total as f64)
+                        }
+                        AttackStrategy::RandomFailure => {
+                            // SplitMix64 deterministic key per node
+                            let mut z = trial_seed
+                                ^ ((idx as u64).wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                            z ^= z >> 31;
+                            (z as f64) / (u64::MAX as f64)
+                        }
+                    };
+                    (score, idx)
+                })
+                .collect();
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            ranked.into_iter().map(|(_, idx)| idx).collect()
+        };
+
+        let mut curves = Vec::with_capacity(AttackStrategy::ALL.len());
+        let mut auc_targeted_min = 1.0_f64;
+        let mut auc_random = 0.0_f64;
+
+        for strategy in AttackStrategy::ALL {
+            let mut pts = Vec::with_capacity(step_count + 1);
+            let trial_runs = if strategy == AttackStrategy::RandomFailure {
+                trials
+            } else {
+                1
+            };
+            let orders: Vec<Vec<usize>> = (0..trial_runs)
+                .map(|t| build_order(strategy, seed.wrapping_add((t as u64).wrapping_mul(0x517cc1b7))))
+                .collect();
+
+            for s in 0..=step_count {
+                let frac = (0.90 * (s as f64)) / (step_count as f64);
+                let rem_cnt = ((frac * (n_act as f64)).round() as usize).min(n_act);
+                let mut ret_sum = 0.0_f64;
+                let mut lcc_sum = 0.0_f64;
+                let mut comp_sum = 0.0_f64;
+                for ord in &orders {
+                    let mut alive = vec![false; n];
+                    for &i in &active_indices {
+                        alive[i] = true;
+                    }
+                    for &drop_idx in ord.iter().take(rem_cnt) {
+                        alive[drop_idx] = false;
+                    }
+                    let (eff, max_comp, comps) = eval_masked(&alive);
+                    let ret = ((eff / intact_eff) * 100.0).clamp(0.0, 100.0);
+                    let lcc = if n_act > 0 {
+                        (max_comp as f64) / (n_act as f64)
+                    } else {
+                        0.0
+                    };
+                    ret_sum += ret;
+                    lcc_sum += lcc;
+                    comp_sum += comps as f64;
+                }
+                let tr = trial_runs as f64;
+                pts.push(AttackCurvePoint {
+                    removed_fraction: (frac * 10000.0).round() / 10000.0,
+                    removed_count: rem_cnt,
+                    efficiency_retention_pct: ((ret_sum / tr) * 100.0).round() / 100.0,
+                    lcc_fraction: ((lcc_sum / tr) * 10000.0).round() / 10000.0,
+                    connected_components: (comp_sum / tr).round() as usize,
+                });
+            }
+
+            // Trapezoidal normalized AUC over [0, 0.90]
+            let mut trap = 0.0_f64;
+            for w in pts.windows(2) {
+                let df = w[1].removed_fraction - w[0].removed_fraction;
+                let avg_r = 0.5 * (w[0].efficiency_retention_pct + w[1].efficiency_retention_pct) / 100.0;
+                trap += df * avg_r;
+            }
+            let auc = (trap / 0.90).clamp(0.0, 1.0);
+            let collapse_50 = pts
+                .iter()
+                .find(|p| p.efficiency_retention_pct <= 50.0)
+                .map(|p| p.removed_fraction);
+
+            if strategy == AttackStrategy::RandomFailure {
+                auc_random = auc;
+            } else if auc < auc_targeted_min {
+                auc_targeted_min = auc;
+            }
+
+            curves.push(AttackStrategyCurve {
+                strategy_code: strategy.code().to_string(),
+                strategy_label: strategy.label().to_string(),
+                robustness_auc: (auc * 10000.0).round() / 10000.0,
+                collapse_50_pct_fraction: collapse_50,
+                points: pts,
+            });
+        }
+
+        AttackRobustnessReport {
+            preset_id: self.id.clone(),
+            organism: self.organism.clone(),
+            intact_efficiency: summary.global_efficiency,
+            intact_nodes: n_act,
+            steps: step_count,
+            random_trials: trials,
+            seed,
+            hub_vulnerability_index: ((auc_random - auc_targeted_min) * 10000.0).round() / 10000.0,
+            curves,
+        }
+    }
 }
 
 /// Weighted Dijkstra + Brandes shortest-path DAG (`dist`, path counts `sigma`,
@@ -993,5 +1341,41 @@ mod tests {
         };
         let csv = digest.to_csv();
         assert!(csv.contains("\"Homo sapiens, MNI152\""));
+    }
+
+    #[test]
+    fn targeted_hub_attack_degrades_efficiency_faster_than_random_failure() {
+        let human = human_mni152_atlas();
+        let rep = human.compute_attack_robustness(0.0, 9, 6, 1337);
+        assert_eq!(rep.curves.len(), 4);
+        assert_eq!(rep.intact_nodes, human.regions.len());
+
+        let targeted_deg = rep
+            .curves
+            .iter()
+            .find(|c| c.strategy_code == "targeted_degree")
+            .expect("targeted_degree curve");
+        let random_fail = rep
+            .curves
+            .iter()
+            .find(|c| c.strategy_code == "random_failure")
+            .expect("random_failure curve");
+
+        assert!(
+            targeted_deg.robustness_auc < random_fail.robustness_auc,
+            "Targeted hub removal AUC ({}) should be lower than random failure ({})",
+            targeted_deg.robustness_auc,
+            random_fail.robustness_auc
+        );
+        assert!(rep.hub_vulnerability_index > 0.0);
+
+        let csv = rep.to_csv();
+        assert!(csv.starts_with("preset_id,organism,strategy_code,"));
+        assert_eq!(csv.lines().count(), 4 * 10 + 1);
+
+        let json = rep.to_json_pretty().expect("serialize attack robustness");
+        let parsed: crate::AttackRobustnessReport =
+            serde_json::from_str(&json).expect("deserialize attack robustness");
+        assert_eq!(parsed.curves.len(), 4);
     }
 }

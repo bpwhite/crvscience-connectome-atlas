@@ -32,6 +32,7 @@ cargo run --release -p atlas-cli -- control --preset human_mni152 --receptor ht 
 cargo run --release -p atlas-cli -- harmonics --preset human_mni152 --top-modes 6
 cargo run --release -p atlas-cli -- criticality --preset human_mni152 --kappa 1.0
 cargo run --release -p atlas-cli -- topology --preset human_mni152 --min-weight 0.0
+cargo run --release -p atlas-cli -- attack-robustness --preset human_mni152 --steps 9 --trials 8 --format table
 cargo run --release -p atlas-cli -- null-benchmark --preset human_mni152 --seed 1337
 ```
 
@@ -92,6 +93,7 @@ Viewport single-key hotkeys (`1–4`, `R`, `I`, `P`, `L`, `C`, `Z`) are guarded 
 | `criticality` | `--preset --kappa` | Compute directed/undirected E/I branching ratio `sigma` and dynamic range `Delta` (dB) |
 | `topology` | `--preset --min-weight` | Enumerate `3`/`4`-cliques and exact Z2 persistent `beta_1` cavities |
 | `topology-digest` | `--min-weight --seed --format --out` | Comparative graph-topology digest (`sigma`, `C`, `L`, rich-club `Phi`, modularity `Q`) in table/JSON/CSV |
+| `attack-robustness` | `--preset --steps --trials --seed --format --out` | Progressive targeted hub attack (strength/degree, betweenness, rich-club) vs. random failure percolation (`R_auc`, `f_50%`, vulnerability index) |
 | `synergy` | `--preset` | Compute PhiID synergy-redundancy rank, metabolic economy, and `|r(SST-PVALB, G1)|` |
 | `null-benchmark` | `--preset --seed` | Run Maslov–Sneppen null ensemble `(C/C0)/(L/L0)` & Betzel–Sporns generative fit |
 | `decode-lesion` | `--preset [--ablate] [--sever-tract]` | Decode cognitive/motor domain recruitment or `%` lesion disruption |
@@ -131,7 +133,7 @@ Observed workspace artifacts and test suite status (from `validation/connectome_
   - View 1 (`human_mni152`): `validation/headless_screenshot.png` (`720,314` bytes)
   - View 2 (`drosophila_flywire`): `validation/headless_screenshot_2.png` (`397,657` bytes)
   - View 3 (`celegans_wormatlas`): `validation/headless_screenshot_3.png` (`403,864` bytes)
-- **Workspace Test Suite (`cargo test --workspace`)**: **`29 passed; 0 failed`** (`atlas_core`: `15 passed; 0 failed`, `atlas_gui`: `8 passed; 0 failed`, `atlas_render`: `3 passed; 0 failed`, `atlas_io`: `2 passed; 0 failed`, `atlas_cli`: `1 passed; 0 failed`; baseline snapshot in `validation/connectome_atlas_validation_summary.json` recorded `12/12` passing prior to these upgrades).
+- **Workspace Test Suite (`cargo test --release`)**: **`32 passed; 0 failed`** (`atlas_core`: `16 passed; 0 failed`, `atlas_gui`: `9 passed; 0 failed`, `atlas_render`: `3 passed; 0 failed`, `atlas_io`: `2 passed; 0 failed`, `atlas_cli`: `2 passed; 0 failed`; baseline snapshot in `validation/connectome_atlas_validation_summary.json` recorded `12/12` passing prior to these upgrades).
 
 ---
 

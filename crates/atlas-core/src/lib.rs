@@ -18,6 +18,7 @@
 pub mod command_index;
 pub mod control_harmonics;
 pub mod criticality_tda;
+pub mod dynamics;
 pub mod metrics;
 pub mod model;
 pub mod presets;
@@ -27,6 +28,7 @@ pub use control_harmonics::{
     jacobi_eigen_symmetric, node_controllability_from_spectrum, normalize_adjacency_schur,
     ControlHarmonicsReport, NodeControlHarmonicMetrics,
 };
+pub use dynamics::{KuramotoDynamicsReport, KuramotoKappaPoint, NodeDynamicsProfile};
 pub use metrics::{
     compute_all_presets_topology_digest, compute_comparative_topology_digest, AttackCurvePoint,
     AttackRobustnessReport, AttackStrategy, AttackStrategyCurve, AtlasSummaryMetrics,

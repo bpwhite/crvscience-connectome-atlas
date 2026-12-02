@@ -35,6 +35,9 @@ pub enum CommandAction {
     InspectAttackRobustness,
     ExportAttackRobustnessJson,
     ExportAttackRobustnessCsv,
+    InspectKuramotoDynamics,
+    ExportKuramotoDynamicsJson,
+    ExportKuramotoDynamicsCsv,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,6 +221,24 @@ pub fn build_command_index(atlas: &ConnectomeAtlas) -> Vec<CommandEntry> {
             "Write targeted hub attack vs. random failure percolation CSV",
             CommandAction::ExportAttackRobustnessCsv,
         ),
+        (
+            "Dynamics",
+            "Kuramoto Oscillator Metastability & Structure-Function Coupling",
+            "Simulate delayed phase-oscillator synchrony R, metastability SD(R), and r(SC, FC)",
+            CommandAction::InspectKuramotoDynamics,
+        ),
+        (
+            "Export",
+            "Export Kuramoto Phase Dynamics & SC-FC Coupling (.json)",
+            "Write Kuramoto kappa-sweep and per-node PLV report JSON",
+            CommandAction::ExportKuramotoDynamicsJson,
+        ),
+        (
+            "Export",
+            "Export Kuramoto Phase Dynamics & SC-FC Coupling (.csv)",
+            "Write per-node PLV, axonal delay, and SC-FC coupling CSV",
+            CommandAction::ExportKuramotoDynamicsCsv,
+        ),
     ];
 
     for (cat, title, sub, act) in builtins {
@@ -306,5 +327,7 @@ mod tests {
         assert!(json_hits.iter().any(|h| matches!(h.action, CommandAction::ExportTopologyDigestJson)));
         let rob_hits = search_command_index(&idx, "percolation attack", 5);
         assert!(rob_hits.iter().any(|h| matches!(h.action, CommandAction::InspectAttackRobustness)));
+        let dyn_hits = search_command_index(&idx, "kuramoto metastability", 5);
+        assert!(dyn_hits.iter().any(|h| matches!(h.action, CommandAction::InspectKuramotoDynamics)));
     }
 }

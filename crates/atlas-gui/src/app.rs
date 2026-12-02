@@ -17,8 +17,8 @@ use atlas_core::{
     all_presets, build_command_index, compute_comparative_topology_digest, search_command_index,
     AtlasEnvelope, AtlasSummaryMetrics, AttackRobustnessReport, CommandAction, CommandEntry,
     ComparativeTopologyDigest, ConnectomeAtlas, ControlHarmonicsReport, CriticalityReport,
-    DecColor, DomainDecodeEntry, LesionDeltaReport, PathResult, SystemsNeuroReport,
-    TopologyTdaReport,
+    DecColor, DomainDecodeEntry, KuramotoDynamicsReport, LesionDeltaReport, PathResult,
+    SystemsNeuroReport, TopologyTdaReport,
 };
 use atlas_io::{parse_nifti1_header, parse_swc_morphology, parse_trk_streamlines, AtlasVault};
 use atlas_io::{format_swc_document, generate_region_swc_arbor};
@@ -60,6 +60,7 @@ pub struct ConnectomeAtlasApp {
     systems_neuro: SystemsNeuroReport,
     topology_digest: ComparativeTopologyDigest,
     attack_robustness: Option<AttackRobustnessReport>,
+    kuramoto_dynamics: Option<KuramotoDynamicsReport>,
     criticality_kappa: f64,
     criticality: CriticalityReport,
     topology_tda: TopologyTdaReport,
@@ -213,6 +214,7 @@ impl ConnectomeAtlasApp {
             systems_neuro,
             topology_digest,
             attack_robustness: None,
+            kuramoto_dynamics: None,
             criticality_kappa: 1.0,
             criticality,
             topology_tda,
@@ -292,6 +294,7 @@ impl ConnectomeAtlasApp {
         }
         self.topology_digest = compute_comparative_topology_digest(&digest_atlases, self.min_weight, 1337);
         self.attack_robustness = None;
+        self.kuramoto_dynamics = None;
         self.criticality = self
             .atlas
             .compute_criticality_report(self.min_weight, self.criticality_kappa);
@@ -629,6 +632,65 @@ impl ConnectomeAtlasApp {
         }
     }
 
+    fn ensure_kuramoto_dynamics(&mut self) -> &KuramotoDynamicsReport {
+        if self.kuramoto_dynamics.is_none() {
+            self.kuramoto_dynamics = Some(self.atlas.compute_kuramoto_dynamics(
+                self.min_weight,
+                self.criticality_kappa,
+                300,
+                1337,
+            ));
+        }
+        self.kuramoto_dynamics.get_or_insert_with(|| {
+            self.atlas
+                .compute_kuramoto_dynamics(self.min_weight, self.criticality_kappa, 300, 1337)
+        })
+    }
+
+    fn export_kuramoto_dynamics_dialog(&mut self, is_csv: bool) {
+        let rep = self.ensure_kuramoto_dynamics().clone();
+        let (default_name, filter_lbl, ext, payload_res) = if is_csv {
+            (
+                format!("{}_kuramoto_dynamics.csv", self.atlas.id),
+                "CSV Table",
+                "csv",
+                Ok(rep.to_csv()),
+            )
+        } else {
+            (
+                format!("{}_kuramoto_dynamics.json", self.atlas.id),
+                "JSON Report",
+                "json",
+                rep.to_json_pretty()
+                    .map_err(|e| format!("JSON serialize error: {e}")),
+            )
+        };
+        let payload = match payload_res {
+            Ok(txt) => txt,
+            Err(e) => {
+                self.status_msg = e;
+                return;
+            }
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(filter_lbl, &[ext])
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, payload) {
+            Ok(()) => {
+                self.status_msg = format!(
+                    "Exported Kuramoto dynamics ({}) to {}",
+                    ext.to_uppercase(),
+                    path.display()
+                );
+            }
+            Err(e) => self.status_msg = format!("Dynamics export failed: {e}"),
+        }
+    }
+
     fn execute_command_action(&mut self, act: CommandAction, animate: bool) {
         match act {
             CommandAction::JumpToRegion(rid) => {
@@ -743,6 +805,25 @@ impl ConnectomeAtlasApp {
             }
             CommandAction::ExportAttackRobustnessCsv => {
                 self.export_attack_robustness_dialog(true);
+            }
+            CommandAction::InspectKuramotoDynamics => {
+                self.zen_mode = false;
+                self.show_right_panel = true;
+                self.right_tab = RightTab::CriticalityTda;
+                let dyn_rep = self.ensure_kuramoto_dynamics().clone();
+                self.status_msg = format!(
+                    "Kuramoto dynamics: R={:.3}, Meta SD(R)={:.4}, r(SC,FC)={:+.3} (peak kappa*={:.2}).",
+                    dyn_rep.mean_synchrony_r,
+                    dyn_rep.metastability_sd_r,
+                    dyn_rep.structure_function_r,
+                    dyn_rep.optimal_metastability_kappa
+                );
+            }
+            CommandAction::ExportKuramotoDynamicsJson => {
+                self.export_kuramoto_dynamics_dialog(false);
+            }
+            CommandAction::ExportKuramotoDynamicsCsv => {
+                self.export_kuramoto_dynamics_dialog(true);
             }
         }
     }
@@ -1971,6 +2052,94 @@ impl ConnectomeAtlasApp {
             self.color_mode = ColorSchemeMode::TdaBeta1Loops;
             self.status_msg = format!("Selected TDA loop participant {rid}.");
         }
+
+        ui.add_space(6.0);
+        let dyn_rep = self.ensure_kuramoto_dynamics().clone();
+        egui::CollapsingHeader::new("Kuramoto Metastability & SC–FC Coupling")
+            .default_open(true)
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "R = {:.3} | Meta SD(R) = {:.4} | r(SC, FC) = {:+.3} | Peak kappa* = {:.2}",
+                        dyn_rep.mean_synchrony_r,
+                        dyn_rep.metastability_sd_r,
+                        dyn_rep.structure_function_r,
+                        dyn_rep.optimal_metastability_kappa
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(167, 139, 250)),
+                );
+                let (kd_resp, kd_p) = ui.allocate_painter(Vec2::new(w, 86.0), Sense::hover());
+                let kdr = kd_resp.rect;
+                kd_p.rect_filled(kdr, 4.0, Color32::from_rgb(10, 14, 22));
+                kd_p.rect_stroke(
+                    kdr,
+                    4.0,
+                    Stroke::new(0.8_f32, Color32::from_rgb(51, 65, 85)),
+                    egui::StrokeKind::Inside,
+                );
+                let plot_kd = Rect::from_min_max(
+                    Pos2::new(kdr.left() + 12.0, kdr.top() + 10.0),
+                    Pos2::new(kdr.right() - 12.0, kdr.bottom() - 16.0),
+                );
+                let k_min = 0.25_f32;
+                let k_max = 4.0_f32;
+                let max_meta = dyn_rep
+                    .kappa_sweep
+                    .iter()
+                    .map(|p| p.metastability_sd_r as f32)
+                    .fold(0.05_f32, f32::max);
+                let r_pts: Vec<Pos2> = dyn_rep
+                    .kappa_sweep
+                    .iter()
+                    .map(|p| {
+                        let x = plot_kd.left()
+                            + ((p.kappa as f32 - k_min) / (k_max - k_min)).clamp(0.0, 1.0)
+                                * plot_kd.width();
+                        let y = plot_kd.bottom()
+                            - (p.mean_synchrony_r as f32).clamp(0.0, 1.0) * plot_kd.height();
+                        Pos2::new(x, y)
+                    })
+                    .collect();
+                let m_pts: Vec<Pos2> = dyn_rep
+                    .kappa_sweep
+                    .iter()
+                    .map(|p| {
+                        let x = plot_kd.left()
+                            + ((p.kappa as f32 - k_min) / (k_max - k_min)).clamp(0.0, 1.0)
+                                * plot_kd.width();
+                        let y = plot_kd.bottom()
+                            - ((p.metastability_sd_r as f32) / max_meta).clamp(0.0, 1.0)
+                                * plot_kd.height();
+                        Pos2::new(x, y)
+                    })
+                    .collect();
+                if r_pts.len() >= 2 {
+                    kd_p.add(egui::Shape::line(
+                        r_pts,
+                        Stroke::new(1.8_f32, Color32::from_rgb(56, 189, 248)),
+                    ));
+                    kd_p.add(egui::Shape::line(
+                        m_pts,
+                        Stroke::new(1.8_f32, Color32::from_rgb(250, 204, 21)),
+                    ));
+                }
+                kd_p.text(
+                    Pos2::new(plot_kd.left(), kdr.bottom() - 2.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    "kappa 0.25 -> 4.0 (Cyan=Sync R, Gold=Metastability)",
+                    FontId::proportional(8.8),
+                    Color32::from_rgb(148, 163, 184),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Export Dynamics JSON...").clicked() {
+                        self.export_kuramoto_dynamics_dialog(false);
+                    }
+                    if ui.small_button("Export Dynamics CSV...").clicked() {
+                        self.export_kuramoto_dynamics_dialog(true);
+                    }
+                });
+            });
     }
 
     fn ui_hubs(&mut self, ui: &mut egui::Ui) {
@@ -3641,5 +3810,20 @@ mod tests {
         let rob = app.attack_robustness.as_ref().expect("attack robustness computed");
         assert_eq!(rob.curves.len(), 4);
         assert!(rob.hub_vulnerability_index > 0.0);
+    }
+
+    #[test]
+    fn command_palette_inspect_kuramoto_dynamics_populates_report() {
+        let mut app = ConnectomeAtlasApp::new_headless(0);
+        assert!(app.kuramoto_dynamics.is_none());
+        app.execute_command_action(CommandAction::InspectKuramotoDynamics, false);
+        assert_eq!(app.right_tab, RightTab::CriticalityTda);
+        let dyn_rep = app
+            .kuramoto_dynamics
+            .as_ref()
+            .expect("kuramoto dynamics computed");
+        assert_eq!(dyn_rep.active_nodes, app.atlas.regions.len());
+        assert_eq!(dyn_rep.kappa_sweep.len(), 5);
+        assert!(dyn_rep.peak_metastability_sd_r > 0.0);
     }
 }

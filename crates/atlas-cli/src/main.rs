@@ -136,6 +136,27 @@ enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Simulate delay-coupled Kuramoto phase oscillators, metastability SD(R), and r(SC, FC)
+    Dynamics {
+        #[arg(long, default_value = "human_mni152")]
+        preset: String,
+        #[arg(long, default_value_t = 0.0)]
+        min_weight: f64,
+        #[arg(long)]
+        velocity: Option<f64>,
+        #[arg(long, default_value_t = 1.5)]
+        kappa: f64,
+        #[arg(long, default_value_t = 360)]
+        steps: usize,
+        #[arg(long, default_value_t = 1337)]
+        seed: u64,
+        /// Output format: table, json, or csv
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Optional path to write JSON or CSV output
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Compute Synergy-Redundancy (PhiID), Metabolic Wiring Economy & Transcriptomic G1 correlation
     Synergy {
         #[arg(long, default_value = "human_mni152")]
@@ -442,6 +463,26 @@ Top Rich-Club Hubs:");
                 println!("{text}");
             }
         }
+        Commands::Dynamics {
+            preset,
+            min_weight,
+            velocity,
+            kappa,
+            steps,
+            seed,
+            format,
+            out,
+        } => {
+            let text = format_kuramoto_dynamics(
+                &preset, min_weight, velocity, kappa, steps, seed, &format,
+            )?;
+            if let Some(out_path) = out {
+                fs::write(&out_path, &text)?;
+                println!("Wrote Kuramoto dynamics ({format}) to {}", out_path.display());
+            } else {
+                println!("{text}");
+            }
+        }
         Commands::Synergy { preset } => {
             let atlas = load_preset_by_id(&preset)
                 .ok_or_else(|| format!("Unknown preset '{preset}'"))?;
@@ -694,6 +735,29 @@ fn format_attack_robustness(
     }
 }
 
+fn format_kuramoto_dynamics(
+    preset: &str,
+    min_weight: f64,
+    velocity: Option<f64>,
+    kappa: f64,
+    steps: usize,
+    seed: u64,
+    format: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let mut atlas =
+        load_preset_by_id(preset).ok_or_else(|| format!("Unknown preset '{preset}'"))?;
+    if let Some(v) = velocity {
+        atlas.conduction_velocity_m_s = v.max(0.5);
+    }
+    let rep = atlas.compute_kuramoto_dynamics(min_weight, kappa, steps, seed);
+    match format.to_ascii_lowercase().as_str() {
+        "json" => Ok(rep.to_json_pretty()?),
+        "csv" => Ok(rep.to_csv()),
+        "table" => Ok(rep.to_table()),
+        other => Err(format!("Unsupported format '{other}'; expected table, json, or csv").into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,5 +791,23 @@ mod tests {
         let csv = format_attack_robustness("human_mni152", 0.0, 9, 4, 1337, "csv")
             .expect("csv attack robustness");
         assert_eq!(csv.lines().count(), 41);
+    }
+
+    #[test]
+    fn cli_format_kuramoto_dynamics_supports_table_json_and_csv() {
+        let tbl = format_kuramoto_dynamics("human_mni152", 0.0, None, 1.5, 240, 1337, "table")
+            .expect("table dynamics");
+        assert!(tbl.contains("Kuramoto Phase-Oscillator Dynamics"));
+        assert!(tbl.contains("Meta SD(R)"));
+
+        let json = format_kuramoto_dynamics("human_mni152", 0.0, Some(12.0), 1.5, 240, 1337, "json")
+            .expect("json dynamics");
+        assert!(json.contains("\"metastability_sd_r\""));
+        assert!(json.contains("\"structure_function_r\""));
+
+        let csv = format_kuramoto_dynamics("human_mni152", 0.0, None, 1.5, 240, 1337, "csv")
+            .expect("csv dynamics");
+        assert_eq!(csv.lines().count(), 41);
+        assert!(format_kuramoto_dynamics("human_mni152", 0.0, None, 1.5, 240, 1337, "bad").is_err());
     }
 }

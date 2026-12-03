@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod command_index;
+pub mod communication;
 pub mod control_harmonics;
 pub mod criticality_tda;
 pub mod dynamics;
@@ -24,6 +25,7 @@ pub mod model;
 pub mod presets;
 pub mod systems_neuro;
 
+pub use communication::{CommunicationProfileReport, NodeCommunicationProfile};
 pub use control_harmonics::{
     jacobi_eigen_symmetric, node_controllability_from_spectrum, normalize_adjacency_schur,
     ControlHarmonicsReport, NodeControlHarmonicMetrics,

@@ -38,6 +38,9 @@ pub enum CommandAction {
     InspectKuramotoDynamics,
     ExportKuramotoDynamicsJson,
     ExportKuramotoDynamicsCsv,
+    InspectCommunicationProfile,
+    ExportCommunicationProfileJson,
+    ExportCommunicationProfileCsv,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -238,6 +241,24 @@ pub fn build_command_index(atlas: &ConnectomeAtlas) -> Vec<CommandEntry> {
             "Export Kuramoto Phase Dynamics & SC-FC Coupling (.csv)",
             "Write per-node PLV, axonal delay, and SC-FC coupling CSV",
             CommandAction::ExportKuramotoDynamicsCsv,
+        ),
+        (
+            "Communication",
+            "Network Communication: Greedy Navigation, Search Info & MFPT Diffusion",
+            "Compute Seguin navigation S_R, E_nav/E_glob, Rosvall/Goni Search Information & analytical MFPT",
+            CommandAction::InspectCommunicationProfile,
+        ),
+        (
+            "Export",
+            "Export Network Communication Profile (.json)",
+            "Write greedy navigation, search information & diffusion efficiency JSON",
+            CommandAction::ExportCommunicationProfileJson,
+        ),
+        (
+            "Export",
+            "Export Network Communication Profile (.csv)",
+            "Write per-region navigation, search information & MFPT CSV",
+            CommandAction::ExportCommunicationProfileCsv,
         ),
     ];
 

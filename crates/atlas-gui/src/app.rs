@@ -17,7 +17,8 @@ use atlas_core::{
     all_presets, build_command_index, compute_comparative_topology_digest, search_command_index,
     AtlasEnvelope, AtlasSummaryMetrics, AttackRobustnessReport, CommandAction, CommandEntry,
     ComparativeTopologyDigest, ConnectomeAtlas, ControlHarmonicsReport, CriticalityReport,
-    DecColor, DomainDecodeEntry, KuramotoDynamicsReport, LesionDeltaReport, PathResult,
+    CommunicationProfileReport, DecColor, DomainDecodeEntry, KuramotoDynamicsReport,
+    LesionDeltaReport, PathResult,
     SystemsNeuroReport, TopologyTdaReport,
 };
 use atlas_io::{parse_nifti1_header, parse_swc_morphology, parse_trk_streamlines, AtlasVault};
@@ -61,6 +62,7 @@ pub struct ConnectomeAtlasApp {
     topology_digest: ComparativeTopologyDigest,
     attack_robustness: Option<AttackRobustnessReport>,
     kuramoto_dynamics: Option<KuramotoDynamicsReport>,
+    communication_profile: Option<CommunicationProfileReport>,
     criticality_kappa: f64,
     criticality: CriticalityReport,
     topology_tda: TopologyTdaReport,
@@ -215,6 +217,7 @@ impl ConnectomeAtlasApp {
             topology_digest,
             attack_robustness: None,
             kuramoto_dynamics: None,
+            communication_profile: None,
             criticality_kappa: 1.0,
             criticality,
             topology_tda,
@@ -295,6 +298,7 @@ impl ConnectomeAtlasApp {
         self.topology_digest = compute_comparative_topology_digest(&digest_atlases, self.min_weight, 1337);
         self.attack_robustness = None;
         self.kuramoto_dynamics = None;
+        self.communication_profile = None;
         self.criticality = self
             .atlas
             .compute_criticality_report(self.min_weight, self.criticality_kappa);
@@ -691,6 +695,58 @@ impl ConnectomeAtlasApp {
         }
     }
 
+    fn ensure_communication_profile(&mut self) -> &CommunicationProfileReport {
+        if self.communication_profile.is_none() {
+            self.communication_profile = Some(self.atlas.compute_communication_profile(self.min_weight));
+        }
+        self.communication_profile
+            .get_or_insert_with(|| self.atlas.compute_communication_profile(self.min_weight))
+    }
+
+    fn export_communication_profile_dialog(&mut self, is_csv: bool) {
+        let rep = self.ensure_communication_profile().clone();
+        let (default_name, filter_lbl, ext, payload_res) = if is_csv {
+            (
+                format!("{}_communication_profile.csv", self.atlas.id),
+                "CSV Table",
+                "csv",
+                Ok(rep.to_csv()),
+            )
+        } else {
+            (
+                format!("{}_communication_profile.json", self.atlas.id),
+                "JSON Report",
+                "json",
+                rep.to_json_pretty()
+                    .map_err(|e| format!("JSON serialize error: {e}")),
+            )
+        };
+        let payload = match payload_res {
+            Ok(txt) => txt,
+            Err(e) => {
+                self.status_msg = e;
+                return;
+            }
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(filter_lbl, &[ext])
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, payload) {
+            Ok(()) => {
+                self.status_msg = format!(
+                    "Exported communication profile ({}) to {}",
+                    ext.to_uppercase(),
+                    path.display()
+                );
+            }
+            Err(e) => self.status_msg = format!("Communication export failed: {e}"),
+        }
+    }
+
     fn execute_command_action(&mut self, act: CommandAction, animate: bool) {
         match act {
             CommandAction::JumpToRegion(rid) => {
@@ -824,6 +880,26 @@ impl ConnectomeAtlasApp {
             }
             CommandAction::ExportKuramotoDynamicsCsv => {
                 self.export_kuramoto_dynamics_dialog(true);
+            }
+            CommandAction::InspectCommunicationProfile => {
+                self.zen_mode = false;
+                self.show_right_panel = true;
+                self.right_tab = RightTab::CriticalityTda;
+                let comm = self.ensure_communication_profile().clone();
+                self.status_msg = format!(
+                    "Communication: Nav S_R={:.1}% (E_nav/E_glob={:.1}%), <SI>={:.2} bits, E_diff={:.4}, MFPT={:.1}.",
+                    comm.navigation_success_ratio * 100.0,
+                    comm.nav_to_routing_efficiency_ratio * 100.0,
+                    comm.mean_search_information_bits,
+                    comm.diffusion_efficiency,
+                    comm.mean_mfpt_steps
+                );
+            }
+            CommandAction::ExportCommunicationProfileJson => {
+                self.export_communication_profile_dialog(false);
+            }
+            CommandAction::ExportCommunicationProfileCsv => {
+                self.export_communication_profile_dialog(true);
             }
         }
     }
@@ -2137,6 +2213,41 @@ impl ConnectomeAtlasApp {
                     }
                     if ui.small_button("Export Dynamics CSV...").clicked() {
                         self.export_kuramoto_dynamics_dialog(true);
+                    }
+                });
+            });
+
+        ui.add_space(6.0);
+        let comm = self.ensure_communication_profile().clone();
+        egui::CollapsingHeader::new("Network Communication: Navigation, Search Info & Diffusion")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Nav S_R = {:.1}% | E_nav/E_glob = {:.1}% (stretch {:.2}x)",
+                        comm.navigation_success_ratio * 100.0,
+                        comm.nav_to_routing_efficiency_ratio * 100.0,
+                        comm.mean_navigation_stretch
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(56, 189, 248)),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Search Info <SI> = {:.2} bits | Diffusion E_diff = {:.4} | Mean MFPT = {:.1} steps",
+                        comm.mean_search_information_bits,
+                        comm.diffusion_efficiency,
+                        comm.mean_mfpt_steps
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(45, 212, 191)),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Export Comm JSON...").clicked() {
+                        self.export_communication_profile_dialog(false);
+                    }
+                    if ui.small_button("Export Comm CSV...").clicked() {
+                        self.export_communication_profile_dialog(true);
                     }
                 });
             });

@@ -157,6 +157,19 @@ enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Compute Greedy Geometric Navigation, Search Information (SI) & Analytical MFPT Diffusion Efficiency
+    Communication {
+        #[arg(long, default_value = "human_mni152")]
+        preset: String,
+        #[arg(long, default_value_t = 0.0)]
+        min_weight: f64,
+        /// Output format: table, json, or csv
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Optional path to write JSON or CSV output
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Compute Synergy-Redundancy (PhiID), Metabolic Wiring Economy & Transcriptomic G1 correlation
     Synergy {
         #[arg(long, default_value = "human_mni152")]
@@ -483,6 +496,20 @@ Top Rich-Club Hubs:");
                 println!("{text}");
             }
         }
+        Commands::Communication {
+            preset,
+            min_weight,
+            format,
+            out,
+        } => {
+            let text = format_communication_profile(&preset, min_weight, &format)?;
+            if let Some(out_path) = out {
+                fs::write(&out_path, &text)?;
+                println!("Wrote communication profile ({format}) to {}", out_path.display());
+            } else {
+                println!("{text}");
+            }
+        }
         Commands::Synergy { preset } => {
             let atlas = load_preset_by_id(&preset)
                 .ok_or_else(|| format!("Unknown preset '{preset}'"))?;
@@ -758,6 +785,21 @@ fn format_kuramoto_dynamics(
     }
 }
 
+fn format_communication_profile(
+    preset: &str,
+    min_weight: f64,
+    format: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let atlas = load_preset_by_id(preset).ok_or_else(|| format!("Unknown preset '{preset}'"))?;
+    let rep = atlas.compute_communication_profile(min_weight);
+    match format.to_ascii_lowercase().as_str() {
+        "json" => Ok(rep.to_json_pretty()?),
+        "csv" => Ok(rep.to_csv()),
+        "table" => Ok(rep.to_table()),
+        other => Err(format!("Unsupported format '{other}'; expected table, json, or csv").into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -809,5 +851,23 @@ mod tests {
             .expect("csv dynamics");
         assert_eq!(csv.lines().count(), 41);
         assert!(format_kuramoto_dynamics("human_mni152", 0.0, None, 1.5, 240, 1337, "bad").is_err());
+    }
+
+    #[test]
+    fn cli_format_communication_profile_supports_table_json_and_csv() {
+        let tbl = format_communication_profile("human_mni152", 0.0, "table")
+            .expect("table communication");
+        assert!(tbl.contains("Network Communication Profile"));
+        assert!(tbl.contains("Search Info <SI>"));
+
+        let json = format_communication_profile("human_mni152", 0.0, "json")
+            .expect("json communication");
+        assert!(json.contains("\"navigation_success_ratio\""));
+        assert!(json.contains("\"diffusion_efficiency\""));
+
+        let csv = format_communication_profile("human_mni152", 0.0, "csv")
+            .expect("csv communication");
+        assert_eq!(csv.lines().count(), 41);
+        assert!(format_communication_profile("human_mni152", 0.0, "xml").is_err());
     }
 }

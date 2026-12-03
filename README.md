@@ -34,6 +34,7 @@ cargo run --release -p atlas-cli -- criticality --preset human_mni152 --kappa 1.
 cargo run --release -p atlas-cli -- topology --preset human_mni152 --min-weight 0.0
 cargo run --release -p atlas-cli -- attack-robustness --preset human_mni152 --steps 9 --trials 8 --format table
 cargo run --release -p atlas-cli -- dynamics --preset human_mni152 --kappa 1.5 --steps 360 --format table
+cargo run --release -p atlas-cli -- communication --preset human_mni152 --format table
 cargo run --release -p atlas-cli -- null-benchmark --preset human_mni152 --seed 1337
 ```
 
@@ -96,6 +97,7 @@ Viewport single-key hotkeys (`1–4`, `R`, `I`, `P`, `L`, `C`, `Z`) are guarded 
 | `topology-digest` | `--min-weight --seed --format --out` | Comparative graph-topology digest (`sigma`, `C`, `L`, rich-club `Phi`, modularity `Q`) in table/JSON/CSV |
 | `attack-robustness` | `--preset --steps --trials --seed --format --out` | Progressive targeted hub attack (strength/degree, betweenness, rich-club) vs. random failure percolation (`R_auc`, `f_50%`, vulnerability index) |
 | `dynamics` | `--preset --min-weight --velocity --kappa --steps --seed --format --out` | Delay-coupled Kuramoto phase-oscillator network (`R`, metastability `SD(R)`, structure-function `r(SC, FC)`, and `kappa` sweep) |
+| `communication` | `--preset --min-weight --format --out` | Greedy geometric navigation (`S_R`, `E_nav/E_glob`, stretch), Rosvall/Goñi Search Information (`<SI>`), and analytical `MFPT` / diffusion efficiency (`E_diff`) |
 | `synergy` | `--preset` | Compute PhiID synergy-redundancy rank, metabolic economy, and `|r(SST-PVALB, G1)|` |
 | `null-benchmark` | `--preset --seed` | Run Maslov–Sneppen null ensemble `(C/C0)/(L/L0)` & Betzel–Sporns generative fit |
 | `decode-lesion` | `--preset [--ablate] [--sever-tract]` | Decode cognitive/motor domain recruitment or `%` lesion disruption |
@@ -114,7 +116,7 @@ Viewport single-key hotkeys (`1–4`, `R`, `I`, `P`, `L`, `C`, `Z`) are guarded 
 | `crates/atlas-core` | `#![forbid(unsafe_code)]`; stereotaxic data model, 4 reference connectomes, Brandes tied-path weighted Dijkstra betweenness, velocity-configured signaling latency (`conduction_velocity_m_s`), Crofts–Higham 16-term matrix-exponential communicability, Schur-normalized (`1 + max_i \|lambda_i\|`) network control across all functional networks, Jacobi symmetric eigensolver for Graph Laplacian harmonics (`psi_k`), residual-checked directed/undirected Kinouchi–Copelli criticality (`sigma`, `Delta` dB), exact Z2 `beta_1` persistent homology, delay-coupled Kuramoto metastability & `r(SC, FC)` (`dynamics.rs`), and Maslov–Sneppen true-`L0` small-world & Betzel–Sporns null benchmarks. |
 | `crates/atlas-io` | `#![forbid(unsafe_code)]`; binary `NIfTI-1` (`.nii`/`.nii.gz`), TrackVis `.trk`, `.swc` arbor parser/exporter, SHA-256 `AtlasEnvelope` JSON, and bundled `rusqlite` WAL vault. |
 | `crates/atlas-render` | `#![forbid(unsafe_code)]`; `OrbitCamera` with right-drag panning, smooth exponential preset interpolation, per-frame precomputed `view_proj_matrix()`, braided multi-strand fascicles, CSG surgical cutaways, sculpted organoid meshes, 3-axis ellipsoidal diffusion-tensor glyphs (`generate_tensor_ellipsoid_mesh`), 6 `ColorSchemeMode` overlays (`FunctionalNetwork`, `DtiDirectionalRgb`, `BetweennessHeatmap`, `HarmonicModePsi`, `CriticalitySusceptibility`, `TdaBeta1Loops`), and `wgpu` 24.0 WGSL shaders. |
-| `crates/atlas-cli` | `#![forbid(unsafe_code)]`; 20 headless subcommands for reproducible batch analysis and format inspection. |
+| `crates/atlas-cli` | `#![forbid(unsafe_code)]`; 21 headless subcommands for reproducible batch analysis and format inspection. |
 | `crates/atlas-gui` | `#![deny(unsafe_code)]` (localized Windows `AttachConsole` helper); `eframe`/`egui` `0.31` 3D Glass Brain viewport, cached `LesionDeltaReport`, `Ctrl+K` fuzzy command palette with `Enter` execution, community-ordered matrix with colorbar legend, interactive `Crit / TDA` 2D plots (`F(r)`, `kappa` sweep, `beta_1` barcode), and triplanar 2D slice dock. |
 
 ### Bundled Multi-Scale Reference Connectomes
@@ -135,7 +137,7 @@ Observed workspace artifacts and test suite status (from `validation/connectome_
   - View 1 (`human_mni152`): `validation/headless_screenshot.png` (`720,314` bytes)
   - View 2 (`drosophila_flywire`): `validation/headless_screenshot_2.png` (`397,657` bytes)
   - View 3 (`celegans_wormatlas`): `validation/headless_screenshot_3.png` (`403,864` bytes)
-- **Workspace Test Suite (`cargo test --release`)**: **`37 passed; 0 failed`** (`atlas_core`: `19 passed; 0 failed`, `atlas_gui`: `10 passed; 0 failed`, `atlas_render`: `3 passed; 0 failed`, `atlas_io`: `2 passed; 0 failed`, `atlas_cli`: `3 passed; 0 failed`; baseline snapshot in `validation/connectome_atlas_validation_summary.json` recorded `12/12` passing prior to these upgrades).
+- **Workspace Test Suite (`cargo test --release`)**: **`40 passed; 0 failed`** (`atlas_core`: `21 passed; 0 failed`, `atlas_gui`: `10 passed; 0 failed`, `atlas_render`: `3 passed; 0 failed`, `atlas_io`: `2 passed; 0 failed`, `atlas_cli`: `4 passed; 0 failed`; baseline snapshot in `validation/connectome_atlas_validation_summary.json` recorded `12/12` passing prior to these upgrades).
 
 ---
 

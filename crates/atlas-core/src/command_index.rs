@@ -41,6 +41,9 @@ pub enum CommandAction {
     InspectCommunicationProfile,
     ExportCommunicationProfileJson,
     ExportCommunicationProfileCsv,
+    InspectGradientsCartography,
+    ExportGradientsCartographyJson,
+    ExportGradientsCartographyCsv,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +262,24 @@ pub fn build_command_index(atlas: &ConnectomeAtlas) -> Vec<CommandEntry> {
             "Export Network Communication Profile (.csv)",
             "Write per-region navigation, search information & MFPT CSV",
             CommandAction::ExportCommunicationProfileCsv,
+        ),
+        (
+            "Gradients",
+            "Diffusion Gradients (G1-G3) & Guimera-Amaral Cartographic Roles",
+            "Compute Coifman-Lafon/Margulies structural gradients and R1-R7 modular hub roles",
+            CommandAction::InspectGradientsCartography,
+        ),
+        (
+            "Export",
+            "Export Diffusion Gradients & Cartography (.json)",
+            "Write G1-G3 diffusion map embedding and R1-R7 cartography report JSON",
+            CommandAction::ExportGradientsCartographyJson,
+        ),
+        (
+            "Export",
+            "Export Diffusion Gradients & Cartography (.csv)",
+            "Write per-region G1-G3 coordinates, z-score, P & role CSV",
+            CommandAction::ExportGradientsCartographyCsv,
         ),
     ];
 

@@ -170,6 +170,22 @@ enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Compute Diffusion Map Structural Gradients (G1-G3) & Guimera-Amaral Modular Cartographic Roles (R1-R7)
+    Gradients {
+        #[arg(long, default_value = "human_mni152")]
+        preset: String,
+        #[arg(long, default_value_t = 0.0)]
+        min_weight: f64,
+        /// Anisotropic Fokker-Planck density normalization exponent (0.0..1.0)
+        #[arg(long, default_value_t = 0.5)]
+        alpha: f64,
+        /// Output format: table, json, or csv
+        #[arg(long, default_value = "table")]
+        format: String,
+        /// Optional path to write JSON or CSV output
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Compute Synergy-Redundancy (PhiID), Metabolic Wiring Economy & Transcriptomic G1 correlation
     Synergy {
         #[arg(long, default_value = "human_mni152")]
@@ -510,6 +526,21 @@ Top Rich-Club Hubs:");
                 println!("{text}");
             }
         }
+        Commands::Gradients {
+            preset,
+            min_weight,
+            alpha,
+            format,
+            out,
+        } => {
+            let text = format_gradients_cartography(&preset, min_weight, alpha, &format)?;
+            if let Some(out_path) = out {
+                fs::write(&out_path, &text)?;
+                println!("Wrote gradients & cartography ({format}) to {}", out_path.display());
+            } else {
+                println!("{text}");
+            }
+        }
         Commands::Synergy { preset } => {
             let atlas = load_preset_by_id(&preset)
                 .ok_or_else(|| format!("Unknown preset '{preset}'"))?;
@@ -800,6 +831,22 @@ fn format_communication_profile(
     }
 }
 
+fn format_gradients_cartography(
+    preset: &str,
+    min_weight: f64,
+    alpha: f64,
+    format: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let atlas = load_preset_by_id(preset).ok_or_else(|| format!("Unknown preset '{preset}'"))?;
+    let rep = atlas.compute_gradients_and_cartography(min_weight, alpha);
+    match format.to_ascii_lowercase().as_str() {
+        "json" => Ok(serde_json::to_string_pretty(&rep)?),
+        "csv" => Ok(rep.to_csv()),
+        "table" => Ok(rep.format_table()),
+        other => Err(format!("Unsupported format '{other}'; expected table, json, or csv").into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -869,5 +916,23 @@ mod tests {
             .expect("csv communication");
         assert_eq!(csv.lines().count(), 41);
         assert!(format_communication_profile("human_mni152", 0.0, "xml").is_err());
+    }
+
+    #[test]
+    fn cli_format_gradients_cartography_supports_table_json_and_csv() {
+        let tbl = format_gradients_cartography("human_mni152", 0.0, 0.5, "table")
+            .expect("table gradients");
+        assert!(tbl.contains("Diffusion Map Gradients"));
+        assert!(tbl.contains("Cartographic Role"));
+
+        let json = format_gradients_cartography("human_mni152", 0.0, 0.5, "json")
+            .expect("json gradients");
+        assert!(json.contains("\"variance_explained_pct\""));
+        assert!(json.contains("\"connector_hub_count\""));
+
+        let csv = format_gradients_cartography("human_mni152", 0.0, 0.5, "csv")
+            .expect("csv gradients");
+        assert_eq!(csv.lines().count(), 41);
+        assert!(format_gradients_cartography("human_mni152", 0.0, 0.5, "xml").is_err());
     }
 }

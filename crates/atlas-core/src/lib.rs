@@ -20,6 +20,7 @@ pub mod communication;
 pub mod control_harmonics;
 pub mod criticality_tda;
 pub mod dynamics;
+pub mod gradients;
 pub mod metrics;
 pub mod model;
 pub mod presets;
@@ -31,6 +32,10 @@ pub use control_harmonics::{
     ControlHarmonicsReport, NodeControlHarmonicMetrics,
 };
 pub use dynamics::{KuramotoDynamicsReport, KuramotoKappaPoint, NodeDynamicsProfile};
+pub use gradients::{
+    CartographicRole, GradientsCartographyReport, NodeGradientCartography,
+    MESOSCALE_HUB_Z_THRESHOLD,
+};
 pub use metrics::{
     compute_all_presets_topology_digest, compute_comparative_topology_digest, AttackCurvePoint,
     AttackRobustnessReport, AttackStrategy, AttackStrategyCurve, AtlasSummaryMetrics,

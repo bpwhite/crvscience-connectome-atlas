@@ -17,8 +17,8 @@ use atlas_core::{
     all_presets, build_command_index, compute_comparative_topology_digest, search_command_index,
     AtlasEnvelope, AtlasSummaryMetrics, AttackRobustnessReport, CommandAction, CommandEntry,
     ComparativeTopologyDigest, ConnectomeAtlas, ControlHarmonicsReport, CriticalityReport,
-    CommunicationProfileReport, DecColor, DomainDecodeEntry, KuramotoDynamicsReport,
-    LesionDeltaReport, PathResult,
+    CommunicationProfileReport, DecColor, DomainDecodeEntry, GradientsCartographyReport,
+    KuramotoDynamicsReport, LesionDeltaReport, PathResult,
     SystemsNeuroReport, TopologyTdaReport,
 };
 use atlas_io::{parse_nifti1_header, parse_swc_morphology, parse_trk_streamlines, AtlasVault};
@@ -63,6 +63,7 @@ pub struct ConnectomeAtlasApp {
     attack_robustness: Option<AttackRobustnessReport>,
     kuramoto_dynamics: Option<KuramotoDynamicsReport>,
     communication_profile: Option<CommunicationProfileReport>,
+    gradients_cartography: Option<GradientsCartographyReport>,
     criticality_kappa: f64,
     criticality: CriticalityReport,
     topology_tda: TopologyTdaReport,
@@ -218,6 +219,7 @@ impl ConnectomeAtlasApp {
             attack_robustness: None,
             kuramoto_dynamics: None,
             communication_profile: None,
+            gradients_cartography: None,
             criticality_kappa: 1.0,
             criticality,
             topology_tda,
@@ -299,6 +301,7 @@ impl ConnectomeAtlasApp {
         self.attack_robustness = None;
         self.kuramoto_dynamics = None;
         self.communication_profile = None;
+        self.gradients_cartography = None;
         self.criticality = self
             .atlas
             .compute_criticality_report(self.min_weight, self.criticality_kappa);
@@ -747,6 +750,58 @@ impl ConnectomeAtlasApp {
         }
     }
 
+    fn ensure_gradients_cartography(&mut self) -> &GradientsCartographyReport {
+        if self.gradients_cartography.is_none() {
+            self.gradients_cartography = Some(self.atlas.compute_gradients_and_cartography(self.min_weight, 0.5));
+        }
+        self.gradients_cartography
+            .get_or_insert_with(|| self.atlas.compute_gradients_and_cartography(self.min_weight, 0.5))
+    }
+
+    fn export_gradients_cartography_dialog(&mut self, is_csv: bool) {
+        let rep = self.ensure_gradients_cartography().clone();
+        let (default_name, filter_lbl, ext, payload_res) = if is_csv {
+            (
+                format!("{}_gradients_cartography.csv", self.atlas.id),
+                "CSV Table",
+                "csv",
+                Ok(rep.to_csv()),
+            )
+        } else {
+            (
+                format!("{}_gradients_cartography.json", self.atlas.id),
+                "JSON Report",
+                "json",
+                serde_json::to_string_pretty(&rep)
+                    .map_err(|e| format!("JSON serialize error: {e}")),
+            )
+        };
+        let payload = match payload_res {
+            Ok(txt) => txt,
+            Err(e) => {
+                self.status_msg = e;
+                return;
+            }
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(filter_lbl, &[ext])
+            .set_file_name(&default_name)
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, payload) {
+            Ok(()) => {
+                self.status_msg = format!(
+                    "Exported gradients & cartography ({}) to {}",
+                    ext.to_uppercase(),
+                    path.display()
+                );
+            }
+            Err(e) => self.status_msg = format!("Gradients export failed: {e}"),
+        }
+    }
+
     fn execute_command_action(&mut self, act: CommandAction, animate: bool) {
         match act {
             CommandAction::JumpToRegion(rid) => {
@@ -900,6 +955,27 @@ impl ConnectomeAtlasApp {
             }
             CommandAction::ExportCommunicationProfileCsv => {
                 self.export_communication_profile_dialog(true);
+            }
+            CommandAction::InspectGradientsCartography => {
+                self.zen_mode = false;
+                self.show_right_panel = true;
+                self.right_tab = RightTab::CriticalityTda;
+                let grad = self.ensure_gradients_cartography().clone();
+                self.status_msg = format!(
+                    "Gradients: G1 {:.1}% / G2 {:.1}% / G3 {:.1}% var | Connector Hubs (R6)={}, Provincial (R5)={}, <P>={:.3}.",
+                    grad.variance_explained_pct[0],
+                    grad.variance_explained_pct[1],
+                    grad.variance_explained_pct[2],
+                    grad.connector_hub_count,
+                    grad.provincial_hub_count,
+                    grad.mean_participation_coeff
+                );
+            }
+            CommandAction::ExportGradientsCartographyJson => {
+                self.export_gradients_cartography_dialog(false);
+            }
+            CommandAction::ExportGradientsCartographyCsv => {
+                self.export_gradients_cartography_dialog(true);
             }
         }
     }
@@ -2248,6 +2324,43 @@ impl ConnectomeAtlasApp {
                     }
                     if ui.small_button("Export Comm CSV...").clicked() {
                         self.export_communication_profile_dialog(true);
+                    }
+                });
+            });
+
+        ui.add_space(6.0);
+        let grad = self.ensure_gradients_cartography().clone();
+        egui::CollapsingHeader::new("Diffusion Gradients (G1-G3) & Guimera-Amaral Cartography")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "VarExpl: G1 {:.1}% | G2 {:.1}% | G3 {:.1}% | G1 Span = {:.4}",
+                        grad.variance_explained_pct[0],
+                        grad.variance_explained_pct[1],
+                        grad.variance_explained_pct[2],
+                        grad.g1_span
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(56, 189, 248)),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Connector Hubs (R6) = {} | Provincial (R5) = {} | Satellite (R3) = {} | <P> = {:.3}",
+                        grad.connector_hub_count,
+                        grad.provincial_hub_count,
+                        grad.satellite_connector_count,
+                        grad.mean_participation_coeff
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(45, 212, 191)),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("Export Gradients JSON...").clicked() {
+                        self.export_gradients_cartography_dialog(false);
+                    }
+                    if ui.small_button("Export Gradients CSV...").clicked() {
+                        self.export_gradients_cartography_dialog(true);
                     }
                 });
             });
